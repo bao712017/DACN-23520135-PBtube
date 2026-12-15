@@ -5,6 +5,20 @@ from imagekitio import ImageKit
 def get_imagekit_client():
     return ImageKit()
 
+def _get_watermark_transformation(username: str):
+    return (
+        "l-text,",
+        f"i-{username},",
+        "lfo-bottom_left,",
+        "lx-10,ly-10,",
+        "fs-32,",
+        "co-FFFFFF,",
+        "bg-00000060,",
+        "pa-4_8,",
+        "l-end"
+    )
+
+
 def get_optimized_video_url(base_url: str) -> str:
     if "?" in base_url:
         return f"{base_url}&tr=q-50,f-auto"
@@ -19,6 +33,14 @@ def get_thumbnail_url(
     transformations = "".join(_get_watermark_transformation(username))
 
     return f"{base_url}/ik-thumbnail.jpg?tr={transformations}"
+
+def add_image_watermark(
+        base_url: str, username: str = None
+) -> str:
+    transformations = "".join(_get_watermark_transformation(username))
+
+    return f"{base_url}?tr={transformations}"
+
 
 
 
@@ -64,3 +86,7 @@ def upload_thumbnail(file_data: bytes, file_name: str, folder: str = "thumbnails
         "url": response.url
     }
 
+def delete_video(file_id: str) -> bool:
+    client = get_imagekit_client()
+    client.files.delete(file_id=file_id)
+    return True

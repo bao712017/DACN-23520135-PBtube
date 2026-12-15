@@ -1,17 +1,27 @@
 from django.shortcuts import render, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
-from .models import Video
+from .models import Video, VideoLike
 from .forms import VideoUploadForm
-from .imagekit_client import upload_video, upload_thumbnail
+from .imagekit_client import upload_video, upload_thumbnail, delete_video as delete_remote_video
 
 
 # Create your views here.
 
 def video_detail(request, video_id):
     video = get_object_or_404(Video.objects, id=video_id)
+
+    video.views += 1
+    video.save(update_fields=["views"])
+
+    user_vote = None
+    if request.user.is_authenticated:
+        like = VideoLike.objects.filter(user=request.user, video=video).first()
+        if like:
+            user_vote = like.value
 
     return render(request, "videos/detail.html", {"video": video, "user_vote": user_vote})
 
@@ -78,3 +88,59 @@ def video_upload(request):
 @login_required
 def video_upload_page(request):
     return render(request, "videos/upload.html", {"form": VideoUploadForm()})
+
+@login_required
+@require_POST
+def delete_video(request, video_id):
+    video = get_object_or_404(Video, id=video_id, user=request.user)
+
+    try:
+        delete_remote_video(video.file_id)
+    except Exception as e:
+        return JsonResponse({"success": False, "error": str(e)}, status=502)
+
+    video.delete()
+
+    return JsonResponse({"success": True, "message": "video deleted"})
+
+@login_required
+@require_POST
+def video_vote(request, video_id):
+    vote_type = request.POST.get("vote")
+
+    if vote_type not in ["like", "dislike"]:
+        return JsonResponse({"success": False, "error": "Invalid vote"}, status=400)
+
+    value = VideoLike.LIKE if vote_type == "like" else VideoLike.DISLIKE
+
+    with transaction.atomic():
+        video = get_object_or_404(
+            Video.objects.select_for_update(),
+            id=video_id,
+        )
+        existing_vote = (
+            VideoLike.objects.select_for_update()
+            .filter(user=request.user, video=video)
+            .first()
+        )
+
+        if existing_vote and existing_vote.value == value:
+            existing_vote.delete()
+            user_vote = None
+        elif existing_vote:
+            existing_vote.value = value
+            existing_vote.save(update_fields=["value"])
+            user_vote = value
+        else:
+            VideoLike.objects.create(user=request.user, video=video, value=value)
+            user_vote = value
+
+        video.likes = VideoLike.objects.filter(video=video, value=VideoLike.LIKE).count()
+        video.dislikes = VideoLike.objects.filter(video=video, value=VideoLike.DISLIKE).count()
+        video.save(update_fields=["likes", "dislikes"])
+
+    return JsonResponse({
+        "likes": video.likes,
+        "dislikes": video.dislikes,
+        "user_vote": user_vote
+    })
